@@ -14,21 +14,18 @@
   margin-top: clamp(30px, 5vw, 46px);
 }
 
-/* Pierwsza karta (PdfCraft) zajmuje caly wiersz, ale ma szerokosc zwyklej karty. */
-.card--lead {
-  grid-column: 1 / -1;
-  width: calc((100% - 2 * 14px) / 3);
-  justify-self: center;
+.card-ext {
+  color: var(--faint);
+  font-size: 0.78em;
+  font-weight: 500;
 }
 
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .card--lead { width: calc((100% - 14px) / 2); }
 }
 
 @media (max-width: 560px) {
   .grid { grid-template-columns: 1fr; }
-  .card--lead { width: 100%; }
 }
 
 .card {

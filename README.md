@@ -4,7 +4,7 @@ Hub z narzędziami open source (PDF, CAD, modelowanie 3D), które działają **w
 kompilowane do WebAssembly przez ich autorów. Strona pobiera najnowsze wydania z GitHuba
 i sama je wdraża.
 
-- Strona główna: lista narzędzi (przycisk → podstrona z narzędziem)
+- Strona główna: lista narzędzi (przycisk → podstrona z narzędziem albo bezpośredni link do aplikacji zewnętrznej)
 - Podstrona narzędzia: pasek (wersja, nowa karta, pełny ekran) + aplikacja w `iframe`
 - Ukryta strona `/admin/`: stan wersji + ręczne uruchomienie aktualizacji
 - Codzienna automatyczna synchronizacja (GitHub Actions, cron)
@@ -29,8 +29,9 @@ https://github.com/tangency-labs/solidcraft
 Parametryczne modelowanie 3D w stylu SolidWorksa - w przeglądarce.
 ```
 
-Akapity rozdziela pusta linia. Opis może być zapisany wieloma wierszami - zostaną sklejone
-spacją. Jeśli opisu nie podasz, hub pokaże opis z repozytorium.
+Akapity rozdziela pusta linia. Opis może być zapisany wieloma wierszami - każdy wiersz
+trafia na kartę jako osobna linia (`<br>`). Jeśli opisu nie podasz, hub pokaże opis
+z repozytorium.
 
 To wszystko. Przy najbliższej synchronizacji skrypt sam:
 
@@ -42,7 +43,8 @@ To wszystko. Przy najbliższej synchronizacji skrypt sam:
 
 Jeśli dane repozytorium nie ma buildu webowego, narzędzie pokaże się na hubie jako
 przygaszona karta „brak wersji webowej”, a w `/admin/` jako „pominięte” - reszta synchronizacji
-przebiega normalnie.
+przebiega normalnie. Wyjątkiem jest wpis z `url=` (patrz niżej): wtedy kafel od razu prowadzi
+do aplikacji na stronie autorów.
 
 Opcjonalne ustawienia (po `|`, nie trzeba używać):
 
@@ -58,6 +60,17 @@ https://github.com/storytold/xyz | label=XYZ | page=https://… | icon=https://�
 | `icon` | własna ikona (URL); trafia też do manifestu PWA jako 512 px (dowolny rozmiar, skalowana z zachowaniem proporcji) |
 | `asset` | wzorzec nazwy pliku; `{v}` = wersja, `{id}` = identyfikator |
 | `repo` | jawne `owner/repo`, gdy link nie jest adresem GitHuba |
+| `url` | aplikacja hostowana poza hubem; kafel linkuje bezpośrednio do niej (nowa karta) |
+
+### Narzędzia zewnętrzne (`url=`)
+
+Nie każde narzędzie publikuje build webowy w wydaniu na GitHubie - niektóre działają tylko
+na własnej stronie. Wpis z `url=` trafia na hub jako zwykły kafel, ale zamiast podstrony
+`/tool/<id>/` otwiera podany adres w nowej karcie (kafel dostaje strzałkę `↗`).
+
+Taka pozycja nie jest pobierana ani kopiowana: nie dostaje manifestu PWA, `file_handlers`
+ani skryptu instalacji. W `/admin/` ma rozmiar `—`, a link prowadzi do aplikacji. Ikonę
+najlepiej podać przez `icon=` (adres z ich strony).
 
 ---
 

@@ -375,6 +375,23 @@ def build_entry(
     }
 
 
+def build_external_entry(
+    tool: Dict[str, Any],
+    release: Dict[str, Any],
+    info: Dict[str, Any],
+    icon: Optional[str],
+    url: str,
+) -> Dict[str, Any]:
+    """Wpis narzedzia hostowanego poza huba (wlasna strona z aplikacja WASM)."""
+    entry = build_entry(tool, release, {"name": "", "size": 0}, info, icon, 0, 0)
+    entry.pop("asset", None)
+    entry.pop("asset_size", None)
+    entry["app_path"] = url
+    entry["url"] = url
+    entry["external"] = True
+    return entry
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -438,6 +455,29 @@ def main() -> int:
 
         tag = release.get("tag_name", "")
         version = tag[1:] if tag.startswith("v") else tag
+
+        external = (tool["overrides"].get("url") or "").strip()
+        if external:
+            if not external.startswith(("http://", "https://")):
+                external = "https://" + external.lstrip("/")
+            info = repo_info(tool["owner"], tool["repo"], token)
+            build_dir = out_dir / "apps" / tool_id
+            icon = find_icon(
+                tool, build_dir if build_dir.is_dir() else None, out_dir
+            ) or previous_tools.get(tool_id, {}).get("icon")
+            entry = build_external_entry(tool, release, info, icon, external)
+            old_entry = previous_tools.get(tool_id, {})
+            if (
+                old_entry.get("version") != entry["version"]
+                or old_entry.get("url") != external
+                or old_entry.get("blurb") != entry["blurb"]
+                or old_entry.get("icon") != icon
+            ):
+                changed = True
+            manifest_tools[tool_id] = entry
+            print(f"  · aplikacja zewnetrzna: {external}")
+            continue
+
         asset = pick_asset(release, tool, version)
         if not asset:
             print(f"  · brak buildu webowego w wydaniu {tag} - pomijam")

@@ -99,7 +99,7 @@ def format_time(value: str) -> str:
     return stamp.astimezone().strftime("%d.%m.%Y %H:%M")
 
 
-def tool_card(tool_id: str, info: Dict[str, Any], base: str = "", lead: bool = False) -> str:
+def tool_card(tool_id: str, info: Dict[str, Any], base: str = "") -> str:
     fallback = esc(((info.get("label") or tool_id)[:1]).upper())
     icon = local_path(base, info.get("icon") or "")
     if icon:
@@ -112,12 +112,18 @@ def tool_card(tool_id: str, info: Dict[str, Any], base: str = "", lead: bool = F
     repo = (info.get("repo") or "").strip().removeprefix("https://").removeprefix("http://")
     repo = repo.removeprefix("github.com/")
     repo_text = f"github.com/{repo}" if repo else ""
-    card_cls = "card card--lead" if lead else "card"
+    url = (info.get("url") or "").strip()
+    href = esc(url) if url else f"{esc(base)}tool/{esc(tool_id)}/"
+    ext = ' target="_blank" rel="noopener"' if url else ""
+    card_cls = "card card--external" if url else "card"
+    title = esc(info.get('label') or tool_id)
+    if url:
+        title += ' <span class="card-ext" aria-hidden="true">↗</span>'
     return f"""
-      <a class="{card_cls}" href="{esc(base)}tool/{esc(tool_id)}/">
+      <a class="{card_cls}" href="{href}"{ext}>
         <div class="plate">{plate}</div>
         <div class="card-body">
-          <h2>{esc(info.get('label') or tool_id)}</h2>
+          <h2>{title}</h2>
           <p class="card-blurb">{format_blurb(blurb)}</p>
           <div class="card-foot">
             <p class="card-meta">
@@ -129,10 +135,9 @@ def tool_card(tool_id: str, info: Dict[str, Any], base: str = "", lead: bool = F
       </a>"""
 
 
-def skipped_card(tool_id: str, reason: str, lead: bool = False) -> str:
-    card_cls = "card card--disabled card--lead" if lead else "card card--disabled"
+def skipped_card(tool_id: str, reason: str) -> str:
     return f"""
-      <div class="{card_cls}">
+      <div class="card card--disabled">
         <div class="plate"><span class="card-icon card-icon--fallback">?</span></div>
         <div class="card-body">
           <h2>{esc(tool_id)}</h2>
@@ -146,6 +151,8 @@ def build_tool_pages(site_dir: Path, out_dir: Path, manifest: Dict[str, Any]) ->
     template = (site_dir / "tool.template.html").read_text(encoding="utf-8")
     base = "../../"
     for tool_id, info in (manifest.get("tools") or {}).items():
+        if (info.get("url") or "").strip():
+            continue
         app_path = local_path(base, info.get("app_path") or f"/apps/{tool_id}/")
         if app_path and not app_path.endswith("/"):
             app_path += "/"
@@ -209,11 +216,10 @@ def main() -> int:
     # --- strona główna
     cards: List[str] = []
     for tool_id in known_ids:
-        lead = not cards  # pierwsza karta zajmuje caly wiersz
         if tool_id in tools:
-            cards.append(tool_card(tool_id, tools[tool_id], lead=lead))
+            cards.append(tool_card(tool_id, tools[tool_id]))
         else:
-            cards.append(skipped_card(tool_id, skipped.get(tool_id, "brak danych"), lead=lead))
+            cards.append(skipped_card(tool_id, skipped.get(tool_id, "brak danych")))
     for tool_id, info in tools.items():
         if tool_id not in known_ids:
             cards.append(tool_card(tool_id, info))
@@ -246,6 +252,8 @@ def main() -> int:
                 "version": info.get("version"),
                 "repo": info.get("repo"),
                 "page": info.get("page"),
+                "url": info.get("url"),
+                "external": bool(info.get("url")),
                 "bytes": info.get("bytes") or 0,
             }
             for tool_id, info in tools.items()

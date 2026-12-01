@@ -65,24 +65,28 @@
     }
     var rows = ids.map(function (id) {
       var t = tools[id];
+      var name = escapeHtml(t.label || id);
+      if (t.external) {
+        name += ' <span class="pill pill--skip" title="aplikacja hostowana poza hubem">zewn.</span>';
+      }
       return (
         "<tr><td>" +
-        escapeHtml(t.label || id) +
+        name +
         "</td><td class=\"num\">" +
         escapeHtml(t.version || "?") +
         '</td><td><span class="status-cell" data-repo="' +
         escapeHtml(t.repo) +
         '">sprawdzam…</span></td><td class="num">' +
-        escapeHtml(humanSize(t.bytes)) +
+        escapeHtml(t.external ? "—" : humanSize(t.bytes)) +
         '</td><td><a class="repo-btn" href="' +
-        escapeHtml("https://github.com/" + t.repo) +
+        escapeHtml(t.external && t.url ? t.url : "https://github.com/" + t.repo) +
         '" target="_blank" rel="noopener">' +
-        escapeHtml("github.com/" + t.repo) +
+        escapeHtml(t.external && t.url ? t.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "github.com/" + t.repo) +
         "</a></td></tr>"
       );
     });
     host.innerHTML =
-      "<table><thead><tr><th>Narzędzie</th><th>Wdrożone</th><th>Na GitHubie</th><th>Rozmiar</th><th></th></tr></thead><tbody>" +
+      "<table><thead><tr><th>Narzędzie</th><th>Wdrożone</th><th>Na GitHubie</th><th>Rozmiar</th><th>Link</th></tr></thead><tbody>" +
       rows.join("") +
       "</tbody></table>";
   }
@@ -104,6 +108,8 @@
               version: entry.version,
               repo: entry.repo,
               page: entry.page,
+              url: entry.url,
+              external: entry.external,
               bytes: entry.bytes
             };
           });
