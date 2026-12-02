@@ -66,22 +66,25 @@
     var rows = ids.map(function (id) {
       var t = tools[id];
       var name = escapeHtml(t.label || id);
-      if (t.external) {
-        name += ' <span class="pill pill--skip" title="aplikacja hostowana poza hubem">zewn.</span>';
+      if (t.build) {
+        name += ' <span class="pill pill--ok" title="kompilowane ze źródeł przez build_web.py">źródła</span>';
       }
+      var latest = t.build
+        ? '<span class="pill pill--ok">zbudowane ze źródeł</span>'
+        : '<span class="status-cell" data-repo="' + escapeHtml(t.repo) + '">sprawdzam…</span>';
       return (
         "<tr><td>" +
         name +
         "</td><td class=\"num\">" +
         escapeHtml(t.version || "?") +
-        '</td><td><span class="status-cell" data-repo="' +
+        "</td><td>" +
+        latest +
+        '</td><td class="num">' +
+        escapeHtml(humanSize(t.bytes)) +
+        '</td><td><a class="repo-btn" href="https://github.com/' +
         escapeHtml(t.repo) +
-        '">sprawdzam…</span></td><td class="num">' +
-        escapeHtml(t.external ? "—" : humanSize(t.bytes)) +
-        '</td><td><a class="repo-btn" href="' +
-        escapeHtml(t.external && t.url ? t.url : "https://github.com/" + t.repo) +
-        '" target="_blank" rel="noopener">' +
-        escapeHtml(t.external && t.url ? t.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "github.com/" + t.repo) +
+        '" target="_blank" rel="noopener">github.com/' +
+        escapeHtml(t.repo) +
         "</a></td></tr>"
       );
     });
@@ -108,8 +111,7 @@
               version: entry.version,
               repo: entry.repo,
               page: entry.page,
-              url: entry.url,
-              external: entry.external,
+              build: entry.build,
               bytes: entry.bytes
             };
           });

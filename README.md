@@ -1,10 +1,10 @@
 # OfficeCraft
 
 Hub z narzędziami open source (PDF, CAD, modelowanie 3D), które działają **w przeglądarce** -
-kompilowane do WebAssembly przez ich autorów. Strona pobiera najnowsze wydania z GitHuba
-i sama je wdraża.
+jako gotowe buildy WebAssembly od autorów albo kompilowane przez hub ze źródeł. Strona pobiera
+najnowsze wydania z GitHuba, buduje brakujące aplikacje i sama je wdraża.
 
-- Strona główna: lista narzędzi (przycisk → podstrona z narzędziem albo bezpośredni link do aplikacji zewnętrznej)
+- Strona główna: lista narzędzi (przycisk → podstrona z narzędziem)
 - Podstrona narzędzia: pasek (wersja, nowa karta, pełny ekran) + aplikacja w `iframe`
 - Ukryta strona `/admin/`: stan wersji + ręczne uruchomienie aktualizacji
 - Codzienna automatyczna synchronizacja (GitHub Actions, cron)
@@ -43,8 +43,8 @@ To wszystko. Przy najbliższej synchronizacji skrypt sam:
 
 Jeśli dane repozytorium nie ma buildu webowego, narzędzie pokaże się na hubie jako
 przygaszona karta „brak wersji webowej”, a w `/admin/` jako „pominięte” - reszta synchronizacji
-przebiega normalnie. Wyjątkiem jest wpis z `url=` (patrz niżej): wtedy kafel od razu prowadzi
-do aplikacji na stronie autorów.
+przebiega normalnie. Wyjątkiem jest wpis z `build=` (patrz niżej): wtedy aplikacja jest
+kompilowana ze źródeł i hostowana lokalnie jak pozostałe.
 
 Opcjonalne ustawienia (po `|`, nie trzeba używać):
 
@@ -57,29 +57,44 @@ https://github.com/storytold/xyz | label=XYZ | page=https://… | icon=https://�
 | `id` | identyfikator w adresach (domyślnie nazwa repozytorium) |
 | `label` | nazwa na stronie |
 | `page` | link do strony projektu |
-| `icon` | własna ikona (URL); trafia też do manifestu PWA jako 512 px (dowolny rozmiar, skalowana z zachowaniem proporcji) |
+| `icon` | własna ikona (URL albo `/assets/…` z katalogu `site/`); trafia też do manifestu PWA jako 512 px (URL jest skalowany z zachowaniem proporcji, plik lokalny powinien mieć 512 px) |
 | `asset` | wzorzec nazwy pliku; `{v}` = wersja, `{id}` = identyfikator |
 | `repo` | jawne `owner/repo`, gdy link nie jest adresem GitHuba |
-| `url` | aplikacja hostowana poza hubem; kafel linkuje bezpośrednio do niej (nowa karta) |
+| `build` | przepis kompilacji WASM ze źródeł: `sparrow-studio` albo `fieldcraft-web` |
 
-### Narzędzia zewnętrzne (`url=`)
+### Aplikacje budowane ze źródeł (`build=`)
 
-Nie każde narzędzie publikuje build webowy w wydaniu na GitHubie - niektóre działają tylko
-na własnej stronie. Wpis z `url=` trafia na hub jako zwykły kafel, ale zamiast podstrony
-`/tool/<id>/` otwiera podany adres w nowej karcie (kafel dostaje strzałkę `↗`).
+Nie każde narzędzie publikuje gotowy ZIP webowy w wydaniu na GitHubie. Dla takich projektów
+hub klonuje repozytorium, kompiluje WebAssembly i hostuje wynik u siebie - dokładnie tak samo
+jak pozostałe aplikacje, pod `/apps/<id>/`, z podstroną `/tool/<id>/`, PWA i obsługą plików.
 
-Taka pozycja nie jest pobierana ani kopiowana: nie dostaje manifestu PWA, `file_handlers`
-ani skryptu instalacji. W `/admin/` ma rozmiar `—`, a link prowadzi do aplikacji. Ikonę
-najlepiej podać przez `icon=` (adres z ich strony).
+```
+https://github.com/JeroenGar/sparrow-studio | id=sparrow | build=sparrow-studio | label=Sparrow | icon=/assets/icons/sparrow-512.png
+```
+
+Przepisy kompilacji leżą w `scripts/build_web.py` (`RECIPES`). Każdy określa repozytorium,
+gałąź/tag, katalog wyniku i toolchain:
+
+| Przepis | Źródło | Wynik | Toolchain |
+|---|---|---|---|
+| `sparrow-studio` | `JeroenGar/sparrow-studio`, gałąź `main` | `web/dist` | Node 24, Rust stable + `nightly-2026-08-30` (rust-src), wasm-pack 0.15.0 |
+| `fieldcraft-web` | `tangency-labs/fieldcraft`, gałąź `main` (tylko wydany kod) | `dist/web` | Rust 1.99.1, Trunk 0.21.14 |
+
+Skrypt zapamiętuje commit źródła (`build_key` w manifeście), więc codzienna synchronizacja
+kompiluje ponownie tylko wtedy, gdy źródło naprawdę się zmieniło. Nowy przepis dodaje się
+w `RECIPES` oraz w workflow (toolchain i cache).
 
 ---
 
 ## 2. Jak to działa
 
 ```
-tools.txt ──► scripts/sync_tools.py ──► site-out/apps/<id>/   (rozpakowane buildy)
+tools.txt ──► scripts/sync_tools.py ──► site-out/apps/<id>/   (rozpakowane buildy z ZIP-ów)
                           │             site-out/manifest.json (wersje)
-                          │             site-out/.deploy-needed  ( czy jest co wdrażać )
+                          │
+                          ├─────► scripts/build_web.py ──► site-out/apps/<id>/  (buildy WASM ze źródeł)
+                          │                               site-out/manifest.json (wpisy build)
+                          │                               site-out/.deploy-needed
                           ▼
                 scripts/build_site.py ──► site-out/index.html, /tool/<id>/, /admin/
                           │
@@ -94,9 +109,13 @@ Przebieg `sync_tools.py`:
 3. **pobiera tylko narzędzia, których wersja się zmieniła**,
 4. rozpakowuje ZIP (z pominięciem górnego folderu) do `site-out/apps/<id>/` i przelicza
    absolutne ścieżki `/<folder>/` na `./` (buildy publikowane pod własną ścieżką, np. OpenCADStudio pod `/app/`),
-5. zapisuje `manifest.json`.
+5. zapisuje `manifest.json`; wpisy z `build=` zostawia `build_web.py`.
 
-Jeśli żadne narzędzia się nie zmieniły, skrypt nie pobiera nic i nie wgrywa nic -
+Następnie `build_web.py` sprawdza commit źródła każdej aplikacji z `build=` i kompiluje tylko
+zmienione. Wynik trafia do `site-out/apps/<id>/`, a wpis (wersja, rozmiar, ikona, link) do
+tego samego manifestu.
+
+Jeśli żadne narzędzia się nie zmieniły, skrypty nie pobierają i nie kompilują nic -
 przebieg kończy się komunikatem `DEPLOY: niepotrzebny - bez zmian`, a akcja pomija wdrożenie.
 
 Wymuszenie ponownego pobrania (np. gdyby plik się uszkodził): akcja → **Run workflow** →
@@ -134,8 +153,9 @@ nie z iframe podglądu).
 3. W repozytorium: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
    Przy pierwszym uruchomieniu kliknij w podpowiedzi **Configure Pages → GitHub Actions**.
 4. Wypchnij zmiany na `main` - workflow uruchomi się sam przy zmianie `site/`,
-   `scripts/`, `tools.txt` lub samego workflow. Pierwszy przebieg pobierze ~45 MB
-   i wgra ~115 MB na Pages; trwa 3–5 minut. Kolejne korzystają z cache buildów.
+   `scripts/`, `tools.txt` lub samego workflow. Pierwszy przebieg pobierze buildy z ZIP-ów,
+   skompiluje Sparrow i FieldCraft (kilkanaście minut) i wgra kilkaset MB na Pages.
+   Kolejne korzystają z cache buildów i kompilują tylko zmienione źródła.
 
 Adres strony: `https://<twoj-nick>.github.io/<nazwa-repo>/` (przy repo `OfficeCraft`:
 `https://<twoj-nick>.github.io/OfficeCraft/`).
@@ -233,6 +253,8 @@ zanim cokolwiek uruchomisz.
 ```bash
 python3 scripts/sync_tools.py --out site-out --dry-run   # tylko sprawdzenie wersji
 python3 scripts/sync_tools.py --out site-out               # pobranie i rozpakowanie
+python3 scripts/build_web.py --out site-out --revs         # plan buildów ze źródeł (bez kompilacji)
+python3 scripts/build_web.py --out site-out --build        # kompilacja zmienionych aplikacji WASM
 python3 scripts/build_site.py --out site-out               # złożenie strony
 python3 -m http.server 8000 --directory site-out          # podgląd na http://localhost:8000
 ```
@@ -240,22 +262,30 @@ python3 -m http.server 8000 --directory site-out          # podgląd na http://l
 Wymagania: Python 3.9+ (tylko biblioteka standardowa). Do testów z pobieraniem wystarczy
 konto bez tokenu; limit API GitHuba to 60 zapytań na godzinę na adres IP.
 
+Do lokalnej kompilacji aplikacji z `build=` potrzebne są toolchainy z tabeli wyżej
+(Node 24 + npm, Rust stable/1.99.1/nightly-2026-08-30 z targetem `wasm32-unknown-unknown`,
+wasm-pack 0.15.0, Trunk 0.21.14). W GitHub Actions instaluje je workflow, a wynik
+(`.build/target`, `~/.cargo`) jest cache'owany między przebiegami. `--revs` nie wymaga
+żadnego toolchainu - sprawdza tylko `git ls-remote`.
+
 ---
 
 ## 6. Ograniczenia, o których warto wiedzieć
 
 | | |
 |---|---|
-| Rozmiar strony | ~115 MB (trzy narzędzia) - limit GitHub Pages to 1 GB |
-| Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, więc ~2000 uruchomień miesięcznie |
+| Rozmiar strony | ~1,4 GB (12 narzędzi; FieldCraft 199 MB, OpenCADStudio 232 MB). GitHub Pages deklaruje miękki limit 1 GB - dotychczasowe wdrożenia przechodzą |
+| Kompilacja ze źródeł | Sparrow i FieldCraft są budowane z kodu (Rust/WASM) w Actions; Sparrow trwa ~10 min, FieldCraft ~1,5 h przy pierwszym przebiegu, kolejne korzystają z cache Cargo |
+| Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, FieldCraft ~199 MB, więc ~500 uruchomień FieldCrafta miesięcznie |
 | Typ MIME `.wasm` | GitHub Pages podaje `application/wasm`; gdyby podał inny, aplikacja i tak ruszy (wolniej, bez streamingu) - kod glue ma na to fallback |
 | Cron Actions | uruchamia się z opóźnieniem do ~1 h; **wyłącza się po 60 dniach bez aktywności repozytorium** - dlatego jest `/admin/` |
 | Cache buildów | `site-out/apps` (~120 MB) jest odtwarzany między przebiegami, więc codzienna synchronizacja pobiera tylko nowe wersje |
-| Aktualizacja | trwa 3–5 min (pobranie + wgranie ~115 MB) |
+| Aktualizacja | zwykle 1–3 min (pobranie i wgranie ~1,4 GB); przy zmianie źródeł dłużej, bo dochodzi kompilacja |
 | Service worker SolidCraft | wymaga, aby cały build leżał w jednym katalogu - dlatego buildy są w `/apps/<id>/`, nietknięte |
 
-Licencje i pliki `NOTICE` autorów są zachowane w katalogach `/apps/<id>/`; buildy są
-wdrażane w oryginalnej, niezmienionej postaci.
+Licencje i pliki `NOTICE` autorów są zachowane w katalogach `/apps/<id>/`; buildy z ZIP-ów
+są wdrażane w oryginalnej postaci, a buildy ze źródeł powstają z niezmienionego kodu
+z repozytorium (zapisany commit w `build_sha`).
 
 ---
 
@@ -267,10 +297,11 @@ site/                          szablony i style stron
   hub.template.html            strona główna
   tool.template.html           podstrona narzędzia
   admin.template.html          strona administracyjna
-  assets/                      CSS i JS
+  assets/                      CSS, JS i lokalne ikony (assets/icons/)
 scripts/
   common.py                    wspólne: parser konfiguracji, szablony, manifest
   sync_tools.py                sprawdzanie wersji, pobieranie, rozpakowywanie
+  build_web.py                 kompilacja aplikacji WASM ze źródeł (build=)
   build_site.py                składanie witryny
   pwa.py                       manifest PWA + otwieranie plików z systemu
 .github/workflows/

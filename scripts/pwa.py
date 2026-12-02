@@ -69,6 +69,23 @@ FILE_TYPES: Dict[str, Dict[str, List[str]]] = {
         "model/gltf-binary": [".glb"],
         "application/x-solidcraft": [".solidcraft"],
     },
+    "sparrow": {
+        "image/svg+xml": [".svg"],
+        "image/vnd.dxf": [".dxf"],
+        "application/json": [".json"],
+    },
+    "fieldcraft": {
+        "application/x-fieldcraft": [".fieldcraft"],
+        "application/x-solidcraft": [".solidcraft", ".sc"],
+        "application/step": [".step", ".stp"],
+        "model/iges": [".iges", ".igs"],
+        "model/stl": [".stl"],
+        "model/3mf": [".3mf"],
+        "model/obj": [".obj"],
+        "model/ply": [".ply"],
+        "model/gltf+json": [".gltf"],
+        "model/gltf-binary": [".glb"],
+    },
     "deckcraft": {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
     },
@@ -128,28 +145,47 @@ SCRIPT = """\
   });
 
   function booted() {
-    return !!(window.wasmBindings || window.lightcraft);
+    // Znane globalne obiekty buildow (wasm-pack, LightCraft)...
+    if (window.wasmBindings || window.lightcraft) return true;
+    // ...albo sam plik .wasm pobrany przez aplikacje (FieldCraft).
+    // Wpis w performance zostaje, nawet gdy modul juz wystartowal.
+    try {
+      var entries = performance.getEntriesByType("resource");
+      for (var i = 0; i < entries.length; i++) {
+        if (/\\.wasm(?:[?#]|$)/.test(entries[i].name)) return true;
+      }
+    } catch (error) {}
+    // Sparrow liczy w workerze, wiec .wasm nie pojawia sie w performance
+    // strony - zamontowany React (#root > *) znaczy, ze nasluchiwacze sa gotowe.
+    return !!document.querySelector("#root > *");
+  }
+
+  function dropTarget() {
+    // FieldCraft i inne aplikacje z kanwa; Sparrow montuje React w #root.
+    return document.querySelector("canvas")
+      || document.querySelector("#root > *")
+      || document.querySelector("#root")
+      || document.body;
   }
 
   function send() {
     if (delivered || !files.length) return;
     var started = Date.now();
     (function wait() {
-      var canvas = document.querySelector("canvas");
-      if (!canvas || !booted()) {
+      var target = dropTarget();
+      if (target === document.body || !booted()) {
         if (Date.now() - started < 30000) return setTimeout(wait, 250);
-        canvas = canvas || document.body;
       }
       // daj aplikacji chwile na podpiecie nasluchiwaczy po starcie
-      setTimeout(function () { dropAll(canvas); }, 800);
+      setTimeout(function () { dropAll(target || document.body); }, 800);
     })();
   }
 
-  function dropAll(canvas) {
+  function dropAll(target) {
     delivered = true;
     var dt = new DataTransfer();
     files.forEach(function (file) { dt.items.add(file); });
-    var rect = canvas.getBoundingClientRect();
+    var rect = target.getBoundingClientRect();
     var opts = {
       bubbles: true,
       cancelable: true,
@@ -158,7 +194,7 @@ SCRIPT = """\
       clientY: rect.top + rect.height / 2
     };
     ["dragenter", "dragover", "drop"].forEach(function (type) {
-      canvas.dispatchEvent(new DragEvent(type, opts));
+      target.dispatchEvent(new DragEvent(type, opts));
     });
   }
 })();

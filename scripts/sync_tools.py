@@ -119,6 +119,15 @@ def build_present(build_dir: Path) -> bool:
     return build_dir.is_dir() and any(build_dir.iterdir())
 
 
+def site_asset(value: str) -> Optional[Path]:
+    """Plik z ``site/`` wskazany lokalną ścieżką, np. ``/assets/icons/x.png``."""
+    value = (value or "").strip()
+    if not value.startswith("/assets/"):
+        return None
+    candidate = REPO_ROOT / "site" / value.lstrip("/")
+    return candidate if candidate.is_file() else None
+
+
 def find_icon(tool: Dict[str, Any], build_dir: Optional[Path], out_dir: Path) -> Optional[str]:
     """Szuka ikrki narzędzia. Zwraca URL albo ścieżkę lokalną."""
     if "icon" in tool["overrides"]:
@@ -182,7 +191,18 @@ def pwa_icon(tool: Dict[str, Any], build_dir: Optional[Path], out_dir: Path) -> 
     if target.is_file() and target.stat().st_size > 0:
         return rel
 
+    site_icon = REPO_ROOT / "site" / "assets" / "icons" / f"{tool_id}-512.png"
+    if site_icon.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(site_icon, target)
+        return rel
+
     override = (tool["overrides"].get("icon") or "").strip()
+    local = site_asset(override)
+    if local is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(local, target)
+        return rel
     if override.startswith(("http://", "https://")):
         try:
             data = http_get(override, timeout=30)
@@ -375,23 +395,6 @@ def build_entry(
     }
 
 
-def build_external_entry(
-    tool: Dict[str, Any],
-    release: Dict[str, Any],
-    info: Dict[str, Any],
-    icon: Optional[str],
-    url: str,
-) -> Dict[str, Any]:
-    """Wpis narzedzia hostowanego poza huba (wlasna strona z aplikacja WASM)."""
-    entry = build_entry(tool, release, {"name": "", "size": 0}, info, icon, 0, 0)
-    entry.pop("asset", None)
-    entry.pop("asset_size", None)
-    entry["app_path"] = url
-    entry["url"] = url
-    entry["external"] = True
-    return entry
-
-
 # ---------------------------------------------------------------- main
 
 
@@ -438,6 +441,16 @@ def main() -> int:
             continue
 
         print(f"\n[{tool_id}] {tool['owner']}/{tool['repo']}")
+        if (tool["overrides"].get("build") or "").strip():
+            # Aplikacja kompilowana ze źródeł przez scripts/build_web.py.
+            print(f"  · build={tool['overrides']['build']} - buduje build_web.py")
+            if tool_id in previous_tools:
+                entry = dict(previous_tools[tool_id])
+                entry.pop("url", None)
+                entry.pop("external", None)
+                entry["app_path"] = f"/apps/{tool_id}/"
+                manifest_tools[tool_id] = entry
+            continue
         try:
             release = latest_release(tool["owner"], tool["repo"], token)
         except urllib.error.HTTPError as error:
@@ -455,28 +468,6 @@ def main() -> int:
 
         tag = release.get("tag_name", "")
         version = tag[1:] if tag.startswith("v") else tag
-
-        external = (tool["overrides"].get("url") or "").strip()
-        if external:
-            if not external.startswith(("http://", "https://")):
-                external = "https://" + external.lstrip("/")
-            info = repo_info(tool["owner"], tool["repo"], token)
-            build_dir = out_dir / "apps" / tool_id
-            icon = find_icon(
-                tool, build_dir if build_dir.is_dir() else None, out_dir
-            ) or previous_tools.get(tool_id, {}).get("icon")
-            entry = build_external_entry(tool, release, info, icon, external)
-            old_entry = previous_tools.get(tool_id, {})
-            if (
-                old_entry.get("version") != entry["version"]
-                or old_entry.get("url") != external
-                or old_entry.get("blurb") != entry["blurb"]
-                or old_entry.get("icon") != icon
-            ):
-                changed = True
-            manifest_tools[tool_id] = entry
-            print(f"  · aplikacja zewnetrzna: {external}")
-            continue
 
         asset = pick_asset(release, tool, version)
         if not asset:

@@ -14,26 +14,29 @@
 # Narzędzie pojawi się w hubie, jeśli jego najnowsze wydanie zawiera asset
 # "<nazwa-repo>-web-<wersja>.zip" (np. pdfcraft-web-0.11.0.zip).
 # Wydania prerelease (nightly) są pomijane.
-# Narzędzie bez buildu webowego można dodać przez url= (własna strona autora).
+#
+# Aplikacje, które nie publikują gotowego ZIP-a, są kompilowane ze źródeł
+# przez scripts/build_web.py i hostowane lokalnie pod /apps/<id>/:
+#   build=sparrow-studio    JeroenGar/sparrow-studio (gałąź main, katalog web/)
+#   build=fieldcraft-web    tangency-labs/fieldcraft (gałąź main, apps/fieldcraft-web)
 #
 # Opcjonalne ustawienia po "|" (nie trzeba używać):
 #   id=<identyfikator>        ścieżka w witrynie, domyślnie nazwa repo
 #   label=<nazwa>             nazwa do wyświetlenia
 #   page=<url>                link do strony projektu
-#   icon=<url>                własna ikona (także jako ikona PWA, skalowana do 512 px)
+#   icon=<url|ścieżka>        własna ikona (URL albo /assets/... z katalogu site/)
 #   asset=<wzorzec>           wzorzec assetu, {v} = wersja, {id} = identyfikator
 #   repo=<owner/repo>         jawne repozytorium (gdy link nie jest adresem GitHuba)
-#   url=<adres>               aplikacja hostowana poza hubem: kafel linkuje do niej
-#                             (nowa karta), bez pobierania ZIP-a i bez PWA/file handlers
+#   build=<przepis>           zbuduj aplikację WASM ze źródeł (patrz wyżej)
 
 https://github.com/storytold/pdfcraft
 Czytaj, edytuj, podpisuj i zabezpieczaj pliki PDF
 
-https://github.com/JeroenGar/sparrow | url=https://sparrowstudio.app/ | label=Sparrow | icon=https://sparrowstudio.app/favicon.svg
+https://github.com/JeroenGar/sparrow-studio | id=sparrow | build=sparrow-studio | label=Sparrow | page=https://sparrowstudio.app/ | icon=/assets/icons/sparrow-512.png
 Nesting 2D: układaj nieregularne kształty z minimalnym odpadem.
 Import SVG, DXF lub JSON, podgląd na żywo, eksport gotowego layoutu.
 
-https://github.com/tangency-labs/fieldcraft | url=https://tangency-labs.github.io/fieldcraft/app/ | label=FieldCraft | icon=https://tangency-labs.github.io/fieldcraft/app/icons/icon_128x128@2x.png
+https://github.com/tangency-labs/fieldcraft | build=fieldcraft-web | label=FieldCraft | page=https://tangency-labs.github.io/fieldcraft/app/ | icon=/assets/icons/fieldcraft-512.png
 Modeluj konstrukcje, ciepło i przepływy: MES, siatki heksa i tetr, CFD.
 Wczytuj STEP/IGES, licz statykę i dynamikę, sprawdzaj wyniki na benchmarkach.
 

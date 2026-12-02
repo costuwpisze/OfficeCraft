@@ -14,12 +14,6 @@
   margin-top: clamp(30px, 5vw, 46px);
 }
 
-.card-ext {
-  color: var(--faint);
-  font-size: 0.78em;
-  font-weight: 500;
-}
-
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -136,6 +130,7 @@ a.card:hover .plate {
   font-size: 0.7rem;
   line-height: 1.4;
   color: var(--faint);
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

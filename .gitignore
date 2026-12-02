@@ -1,5 +1,7 @@
 site-out/
 .deploy-needed
+.build/
+.build-plan.json
 __pycache__/
 *.pyc
 .DS_Store

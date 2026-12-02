@@ -70,16 +70,6 @@ def favicon_html(src: str) -> str:
     return f'<link rel="icon" href="data:image/svg+xml,{FAVICON_SVG}">' 
 
 
-def human_size(size: int) -> str:
-    value = float(size or 0)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1000 or unit == "GB":
-            text = f"{value:.0f}" if unit == "B" else f"{value:.1f}"
-            return f"{text.replace('.', ',')} {unit}"
-        value /= 1000
-    return f"{value:.1f} GB"
-
-
 def plural_tools(count: int) -> str:
     """Polska odmiana: 1 narzędzie, 2 narzędzia, 5 narzędzi."""
     if count == 1:
@@ -108,19 +98,13 @@ def tool_card(tool_id: str, info: Dict[str, Any], base: str = "") -> str:
         plate = f'<span class="card-icon card-icon--fallback">{fallback}</span>'
 
     blurb = info.get("blurb") or ""
-    size = human_size(info.get("bytes") or 0)
     repo = (info.get("repo") or "").strip().removeprefix("https://").removeprefix("http://")
     repo = repo.removeprefix("github.com/")
     repo_text = f"github.com/{repo}" if repo else ""
-    url = (info.get("url") or "").strip()
-    href = esc(url) if url else f"{esc(base)}tool/{esc(tool_id)}/"
-    ext = ' target="_blank" rel="noopener"' if url else ""
-    card_cls = "card card--external" if url else "card"
+    href = f"{esc(base)}tool/{esc(tool_id)}/"
     title = esc(info.get('label') or tool_id)
-    if url:
-        title += ' <span class="card-ext" aria-hidden="true">↗</span>'
     return f"""
-      <a class="{card_cls}" href="{href}"{ext}>
+      <a class="card" href="{href}">
         <div class="plate">{plate}</div>
         <div class="card-body">
           <h2>{title}</h2>
@@ -128,7 +112,7 @@ def tool_card(tool_id: str, info: Dict[str, Any], base: str = "") -> str:
           <div class="card-foot">
             <p class="card-meta">
               <span class="badge">v{esc(info.get('version') or '?')}</span>
-              <span> {esc(repo_text)}</span>
+              <span class="card-repo">{esc(repo_text)}</span>
             </p>
           </div>
         </div>
@@ -151,8 +135,6 @@ def build_tool_pages(site_dir: Path, out_dir: Path, manifest: Dict[str, Any]) ->
     template = (site_dir / "tool.template.html").read_text(encoding="utf-8")
     base = "../../"
     for tool_id, info in (manifest.get("tools") or {}).items():
-        if (info.get("url") or "").strip():
-            continue
         app_path = local_path(base, info.get("app_path") or f"/apps/{tool_id}/")
         if app_path and not app_path.endswith("/"):
             app_path += "/"
@@ -252,8 +234,7 @@ def main() -> int:
                 "version": info.get("version"),
                 "repo": info.get("repo"),
                 "page": info.get("page"),
-                "url": info.get("url"),
-                "external": bool(info.get("url")),
+                "build": info.get("build"),
                 "bytes": info.get("bytes") or 0,
             }
             for tool_id, info in tools.items()
