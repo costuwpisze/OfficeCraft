@@ -46,16 +46,23 @@ jobs:
       - name: Pobierz kod
         uses: actions/checkout@v5
 
-      - name: Zwolnij miejsce i dodaj swap
+      - name: Zwolnij miejsce (opcjonalnie swap)
+        continue-on-error: true
         run: |
-          # wasm-bindgen i wasm-opt -Oz na module FieldCrafta potrzebują kilku GB
-          # pamięci. Runner ma 16 GB, bez swapu kończy się SIGTERM (exit 143).
+          set -x
+          # wasm-opt -Oz na module ~300 MB potrzebuje kilku GB pamięci; swap jest
+          # tylko ubezpieczeniem - gdy runner na niego nie pozwala, build i tak idzie.
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
-          sudo fallocate -l 4G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile || echo "::warning::swap nie powstał"
-          free -h
-          df -h /
+          if swapon --show | grep -q .; then
+            echo "swap już włączony"; swapon --show
+          else
+            sudo fallocate -l 4G /swapfile-wasm || sudo dd if=/dev/zero of=/swapfile-wasm bs=1M count=4096 status=none || true
+            sudo chmod 600 /swapfile-wasm || true
+            sudo mkswap /swapfile-wasm >/dev/null || true
+            sudo swapon /swapfile-wasm || echo "::warning::swap niedostępny na tym runnerze"
+          fi
+          free -h || true
+          df -h / || true
 
       - name: Ustaw Pythona
         uses: actions/setup-python@v6
