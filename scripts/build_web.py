@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -158,6 +159,12 @@ def _build_fieldcraft(source: Path, target: Path) -> None:
         "CARGO_TARGET_DIR": str(target),
         # Analityka jest opcjonalna; hub nie wysyła nic do PostHoga.
         "FIELDCRAFT_POSTHOG_KEY": "",
+        # Bez DWARF w buildzie webowym. Profil release autora trzyma tabele linii
+        # (dla raportów awarii aplikacji desktopowej); wasm-bindgen i wasm-opt -Oz
+        # przeciągają je przez cały moduł i to wyczerpuje pamięć runnera
+        # (SIGTERM/exit 143, "lost the runner" z 2026-12-07). Autor robi to samo
+        # w swoim .github/workflows/pages.yml.
+        "CARGO_PROFILE_RELEASE_DEBUG": "false",
     }
     _run(["trunk", "build", "--release", "--public-url", "./"], cwd=web, env=environment)
 
@@ -278,6 +285,25 @@ def make_entry(
     }
 
 
+def resources() -> str:
+    """Wolna pamięć i dysk - wasm-opt na module ~200 MB jest pamięciożerny."""
+    total = available = 0
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            key, _, rest = line.partition(":")
+            if key == "MemTotal":
+                total = int(rest.split()[0])
+            elif key == "MemAvailable":
+                available = int(rest.split()[0])
+    except (OSError, ValueError):
+        pass
+    memory = (
+        f"{available / 1048576:.1f}/{total / 1048576:.1f} GB wolne" if total else "?"
+    )
+    disk = shutil.disk_usage(BUILD_ROOT).free / 1e9
+    return f"pamięć {memory}, dysk {disk:.1f} GB wolne"
+
+
 def build_tool(
     tool: Dict[str, Any],
     recipe_name: str,
@@ -293,7 +319,11 @@ def build_tool(
     if head != sha:
         print(f"  ! HEAD {head[:12]} != {sha[:12]} (źródło zmieniło się w trakcie)", flush=True)
     target.mkdir(parents=True, exist_ok=True)
+    print(f"  · kompiluję ({resources()})", flush=True)
+    started = time.monotonic()
     BUILDERS[recipe_name](source, target)
+    elapsed = (time.monotonic() - started) / 60
+    print(f"  · kompilacja: {elapsed:.1f} min ({resources()})", flush=True)
 
     dist = source / recipe["dist"]
     if not (dist / "index.html").is_file():
@@ -397,6 +427,8 @@ def main() -> int:
         return 0
 
     changed = False
+    built = 0
+    failures: List[str] = []
     for tool, plan in zip(build_tools, plans):
         tool_id = tool["id"]
         print(f"\n[{tool_id}] {plan['repo']}@{plan['ref']}")
@@ -428,10 +460,15 @@ def main() -> int:
             _, recipe = recipe_for(tool)
             entry = build_tool(tool, plan["recipe"], recipe, plan["sha"], out_dir)
         except Exception as error:  # noqa: BLE001
-            print(f"  ! budowa nieudana: {error}")
-            return 1
+            # Jedna nieudana aplikacja nie może blokować wdrożenia pozostałych:
+            # wpis zostaje z poprzednim buildem, a błąd trafia do podsumowania.
+            print(f"  ! budowa nieudana: {error}", flush=True)
+            failures.append(tool_id)
+            shutil.rmtree(SRC_ROOT / tool_id, ignore_errors=True)
+            continue
         previous_tools[tool_id] = entry
         changed = True
+        built += 1
         if not args.keep_src:
             shutil.rmtree(SRC_ROOT / tool_id, ignore_errors=True)
 
@@ -446,7 +483,15 @@ def main() -> int:
     if changed:
         marker.write_text("1\n", encoding="utf-8")
     print("\n" + "-" * 60)
-    print(f"aplikacje ze źródeł: {len(build_tools)}   przebudowane: {sum(1 for p in plans if p['changed'])}")
+    print(f"aplikacje ze źródeł: {len(build_tools)}   zbudowane: {built}   nieudane: {len(failures)}")
+    if failures:
+        message = ", ".join(failures) + " - poprzedni build zostaje, reszta idzie dalej"
+        print(f"nie zbudowano: {message}")
+        print(f"::warning::nie zbudowano: {message}")
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(f"- ⚠️ nie zbudowano: {message}\n")
     print("DEPLOY: " + ("potrzebny" if changed else "niepotrzebny - bez zmian"))
     return 0
 

@@ -30,16 +30,32 @@ concurrency:
   group: sync-tools
   cancel-in-progress: false
 
+env:
+  # Klucz cache kompilacji WASM. Podbij (np. rust-1.100-trunk-0.22), gdy zmieni
+  # się toolchain - wtedy cache startuje od zera. Edycje skryptów go nie ruszają.
+  WASM_CACHE: rust-1.99.1-trunk-0.21.14
+
 jobs:
   sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 360
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Pobierz kod
         uses: actions/checkout@v5
+
+      - name: Zwolnij miejsce i dodaj swap
+        run: |
+          # wasm-bindgen i wasm-opt -Oz na module FieldCrafta potrzebują kilku GB
+          # pamięci. Runner ma 16 GB, bez swapu kończy się SIGTERM (exit 143).
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
+          sudo fallocate -l 4G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile || echo "::warning::swap nie powstał"
+          free -h
+          df -h /
 
       - name: Ustaw Pythona
         uses: actions/setup-python@v6
@@ -93,7 +109,7 @@ jobs:
             ~/.cargo/git
             ~/.cache/trunk
             ~/.npm
-          key: wasm-${{ runner.os }}-${{ hashFiles('scripts/build_web.py') }}
+          key: wasm-${{ runner.os }}-${{ env.WASM_CACHE }}
           restore-keys: |
             wasm-${{ runner.os }}-
 
@@ -107,7 +123,7 @@ jobs:
           cat site-out/manifest.json
 
       - name: Zbuduj aplikacje WASM ze źródeł
-        timeout-minutes: 180
+        timeout-minutes: 240
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

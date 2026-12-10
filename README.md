@@ -84,6 +84,13 @@ Skrypt zapamiętuje commit źródła (`build_key` w manifeście), więc codzienn
 kompiluje ponownie tylko wtedy, gdy źródło naprawdę się zmieniło. Nowy przepis dodaje się
 w `RECIPES` oraz w workflow (toolchain i cache).
 
+FieldCraft buduje `trunk build --release` z `CARGO_PROFILE_RELEASE_DEBUG=false`. Profil
+release autora trzyma tabele linii (dla raportów awarii wersji desktopowej), a gotowy moduł
+Rusta ma wtedy 1,24 GB, z czego 941 MB to DWARF — wasm-bindgen i wasm-opt muszą to
+przeciągnąć przez cały moduł i to wyczerpuje pamięć runnera (SIGTERM, exit 143). Bez DWARF
+moduł ma ~300 MB, a wynik jest ten sam. Autor robi tak samo w swoim `pages.yml`, my dodatkowo
+dorzucamy 4 GB swapu.
+
 ---
 
 ## 2. Jak to działa
@@ -265,7 +272,9 @@ konto bez tokenu; limit API GitHuba to 60 zapytań na godzinę na adres IP.
 Do lokalnej kompilacji aplikacji z `build=` potrzebne są toolchainy z tabeli wyżej
 (Node 24 + npm, Rust stable/1.99.1/nightly-2026-08-30 z targetem `wasm32-unknown-unknown`,
 wasm-pack 0.15.0, Trunk 0.21.14). W GitHub Actions instaluje je workflow, a wynik
-(`.build/target`, `~/.cargo`) jest cache'owany między przebiegami. `--revs` nie wymaga
+(`.build/target`, `~/.cargo`) jest cache'owany między przebiegami. Klucz cache to stała
+`WASM_CACHE` z workflow (`rust-1.99.1-trunk-0.21.14`) - podbija się go tylko przy zmianie
+toolchainu, więc edycje skryptów nie kasują ciepłego targetu. `--revs` nie wymaga
 żadnego toolchainu - sprawdza tylko `git ls-remote`.
 
 ---
@@ -275,7 +284,7 @@ wasm-pack 0.15.0, Trunk 0.21.14). W GitHub Actions instaluje je workflow, a wyni
 | | |
 |---|---|
 | Rozmiar strony | ~1,4 GB (12 narzędzi; FieldCraft 199 MB, OpenCADStudio 232 MB). GitHub Pages deklaruje miękki limit 1 GB - dotychczasowe wdrożenia przechodzą |
-| Kompilacja ze źródeł | Sparrow i FieldCraft są budowane z kodu (Rust/WASM) w Actions; Sparrow trwa ~10 min, FieldCraft ~1,5 h przy pierwszym przebiegu, kolejne korzystają z cache Cargo |
+| Kompilacja ze źródeł | Sparrow i FieldCraft są budowane z kodu (Rust/WASM) w Actions; Sparrow trwa ~10 min, FieldCraft ~1 h przy pierwszym przebiegu, kolejne korzystają z cache Cargo |
 | Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, FieldCraft ~199 MB, więc ~500 uruchomień FieldCrafta miesięcznie |
 | Typ MIME `.wasm` | GitHub Pages podaje `application/wasm`; gdyby podał inny, aplikacja i tak ruszy (wolniej, bez streamingu) - kod glue ma na to fallback |
 | Cron Actions | uruchamia się z opóźnieniem do ~1 h; **wyłącza się po 60 dniach bez aktywności repozytorium** - dlatego jest `/admin/` |
