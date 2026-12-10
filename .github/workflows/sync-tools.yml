@@ -56,7 +56,7 @@ jobs:
           if swapon --show | grep -q .; then
             echo "swap już włączony"; swapon --show
           else
-            sudo fallocate -l 4G /swapfile-wasm || sudo dd if=/dev/zero of=/swapfile-wasm bs=1M count=4096 status=none || true
+            sudo fallocate -l 6G /swapfile-wasm || sudo dd if=/dev/zero of=/swapfile-wasm bs=1M count=6144 status=none || true
             sudo chmod 600 /swapfile-wasm || true
             sudo mkswap /swapfile-wasm >/dev/null || true
             sudo swapon /swapfile-wasm || echo "::warning::swap niedostępny na tym runnerze"
@@ -134,6 +134,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Podgląd pamięci/dysku co 30 s: jeśli runner zginie w trakcie
+          # kompilacji, w logu zostaje ślad, czego zabrakło.
+          monitor() {
+            while true; do
+              echo "[mon] $(date -u +%H:%M:%S) $(free -m | awk '/^Mem:/{printf "RAM %s/%s MB", $3, $2}') $(free -m | awk '/^Swap:/{printf " swap %s/%s MB", $3, $2}') $(df -m / | awk 'NR==2{printf " dysk %s MB wolne", $4}')"
+              sleep 30
+            done
+          }
+          monitor & MON=$!
+          trap 'kill "$MON" 2>/dev/null' EXIT
           python3 scripts/build_web.py --out site-out --config tools.txt --build ${{ inputs.force && '--force' || '' }}
           echo "--- manifest ---"
           cat site-out/manifest.json

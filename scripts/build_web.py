@@ -166,6 +166,18 @@ def _build_fieldcraft(source: Path, target: Path) -> None:
         # w swoim .github/workflows/pages.yml.
         "CARGO_PROFILE_RELEASE_DEBUG": "false",
     }
+    # wasm-opt -Oz na module ~300 MB to szczyt pamięci tego builda: standardowy
+    # runner GitHuba (16 GB) ginie w całości ~45 min po kompilacji (SIGTERM,
+    # exit 143, brak śladu w logu). Autor buduje to na maszynie 16 vCPU.
+    # Wyłączamy wasm-opt w Trunku - wynik jest ~80 MB większy, ale build mieści
+    # się w pamięci i kończy się w kilka minut zamiast kilkudziesięciu.
+    index = web / "index.html"
+    html = index.read_text(encoding="utf-8")
+    patched, count = re.subn(r'data-wasm-opt="[^"]*"', 'data-wasm-opt="0"', html)
+    if count:
+        index.write_text(patched, encoding="utf-8")
+    else:
+        print("  ! index.html bez data-wasm-opt - wasm-opt zostaje włączony", flush=True)
     _run(["trunk", "build", "--release", "--public-url", "./"], cwd=web, env=environment)
 
 

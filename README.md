@@ -84,12 +84,14 @@ Skrypt zapamiętuje commit źródła (`build_key` w manifeście), więc codzienn
 kompiluje ponownie tylko wtedy, gdy źródło naprawdę się zmieniło. Nowy przepis dodaje się
 w `RECIPES` oraz w workflow (toolchain i cache).
 
-FieldCraft buduje `trunk build --release` z `CARGO_PROFILE_RELEASE_DEBUG=false`. Profil
-release autora trzyma tabele linii (dla raportów awarii wersji desktopowej), a gotowy moduł
-Rusta ma wtedy 1,24 GB, z czego 941 MB to DWARF — wasm-bindgen i wasm-opt muszą to
-przeciągnąć przez cały moduł i to wyczerpuje pamięć runnera (SIGTERM, exit 143). Bez DWARF
-moduł ma ~300 MB, a wynik jest ten sam. Autor robi tak samo w swoim `pages.yml`, my dodatkowo
-dorzucamy 4 GB swapu.
+FieldCraft buduje `trunk build --release` z `CARGO_PROFILE_RELEASE_DEBUG=false` i z
+wyłączonym `wasm-opt` (`data-wasm-opt="0"` w `index.html` przed kompilacją). Profil release
+autora trzyma tabele linii (dla raportów awarii wersji desktopowej), a gotowy moduł Rusta ma
+wtedy 1,24 GB, z czego 941 MB to DWARF. Po ich wyłączeniu zostaje ~300 MB, ale sam
+`wasm-opt -Oz` nadal potrzebuje kilkunastu GB pamięci: standardowy runner GitHuba (16 GB)
+ginie w całości ~45 min po kompilacji (SIGTERM, exit 143, brak śladu w logu), dlatego autor
+buduje to na maszynie 16 vCPU. U nas `wasm-opt` jest wyłączony - wasm jest ~80 MB większy,
+ale build mieści się w pamięci i trwa minuty, nie dziesiątki minut.
 
 ---
 
@@ -283,9 +285,10 @@ toolchainu, więc edycje skryptów nie kasują ciepłego targetu. `--revs` nie w
 
 | | |
 |---|---|
-| Rozmiar strony | ~1,4 GB (12 narzędzi; FieldCraft 199 MB, OpenCADStudio 232 MB). GitHub Pages deklaruje miękki limit 1 GB - dotychczasowe wdrożenia przechodzą |
-| Kompilacja ze źródeł | Sparrow i FieldCraft są budowane z kodu (Rust/WASM) w Actions; Sparrow trwa ~10 min, FieldCraft ~1 h przy pierwszym przebiegu, kolejne korzystają z cache Cargo |
-| Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, FieldCraft ~199 MB, więc ~500 uruchomień FieldCrafta miesięcznie |
+| Rozmiar strony | ~1,5 GB (12 narzędzi; FieldCraft ~280 MB, OpenCADStudio 232 MB). GitHub Pages deklaruje miękki limit 1 GB - dotychczasowe wdrożenia przechodzą |
+| Kompilacja ze źródeł | Sparrow i FieldCraft są budowane z kodu (Rust/WASM) w Actions; Sparrow trwa ~10 min, FieldCraft ~30–45 min przy pierwszym przebiegu, kolejne korzystają z cache Cargo |
+| Rozmiar FieldCrafta | bez `wasm-opt` wasm ma ~280 MB zamiast 199 MB (deploy i tak się mieści; appka działa identycznie) |
+| Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, FieldCraft ~280 MB, więc ~350 uruchomień FieldCrafta miesięcznie |
 | Typ MIME `.wasm` | GitHub Pages podaje `application/wasm`; gdyby podał inny, aplikacja i tak ruszy (wolniej, bez streamingu) - kod glue ma na to fallback |
 | Cron Actions | uruchamia się z opóźnieniem do ~1 h; **wyłącza się po 60 dniach bez aktywności repozytorium** - dlatego jest `/admin/` |
 | Cache buildów | `site-out/apps` (~120 MB) jest odtwarzany między przebiegami, więc codzienna synchronizacja pobiera tylko nowe wersje |
