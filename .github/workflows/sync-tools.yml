@@ -107,6 +107,7 @@ jobs:
           cat site-out/manifest.json
 
       - name: Zbuduj aplikacje WASM ze źródeł
+        timeout-minutes: 180
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
