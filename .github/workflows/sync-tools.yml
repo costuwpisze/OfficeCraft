@@ -37,6 +37,8 @@ env:
 
 jobs:
   sync:
+    # Tylko w oryginale. CostuAI/OfficeCraft to kopia zapasowa - bez synchronizacji i deployu.
+    if: github.repository == 'costuwpisze/OfficeCraft'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment:
