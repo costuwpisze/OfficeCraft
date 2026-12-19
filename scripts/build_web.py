@@ -71,12 +71,59 @@ RECIPES: Dict[str, Dict[str, Any]] = {
 # ---------------------------------------------------------------- procesy
 
 
+# Strażnik pamięci: gdy wolnej pamięci (RAM + swap) zostaje mniej niż tyle MB,
+# kompilacja jest zabijana. Bez tego jądro/GitHub zabija całego runnera i przepada
+# cały przebieg (także aktualizacje pozostałych narzędzi), a log urywa się bez śladu.
+MEMORY_FLOOR_MB = int(os.environ.get("BUILD_MEMORY_FLOOR_MB", "800"))
+DISK_FLOOR_MB = int(os.environ.get("BUILD_DISK_FLOOR_MB", "1500"))
+
+
+def _free_memory_mb() -> Optional[int]:
+    values: Dict[str, int] = {}
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            key, _, rest = line.partition(":")
+            if key in ("MemAvailable", "SwapFree"):
+                values[key] = int(rest.split()[0]) // 1024
+    except (OSError, ValueError):
+        return None
+    if "MemAvailable" not in values:
+        return None
+    return values["MemAvailable"] + values.get("SwapFree", 0)
+
+
 def _run(command: List[str], cwd: Path, env: Optional[Dict[str, str]] = None) -> None:
     """Uruchamia polecenie, pokazując je w logu; błąd przerywa budowę."""
     print("  $ " + " ".join(command), flush=True)
-    result = subprocess.run(command, cwd=cwd, env=env)
-    if result.returncode != 0:
-        raise RuntimeError(f"polecenie zakończone kodem {result.returncode}: {' '.join(command)}")
+    process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+    lowest_memory: Optional[int] = None
+    reason = ""
+    while True:
+        try:
+            returncode = process.wait(timeout=2)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        memory = _free_memory_mb()
+        if memory is not None:
+            lowest_memory = memory if lowest_memory is None else min(lowest_memory, memory)
+        disk = shutil.disk_usage(cwd).free // (1024 * 1024)
+        if memory is not None and memory < MEMORY_FLOOR_MB:
+            reason = f"brak pamięci (wolne RAM+swap {memory} MB < {MEMORY_FLOOR_MB} MB)"
+        elif disk < DISK_FLOOR_MB:
+            reason = f"brak miejsca na dysku ({disk} MB < {DISK_FLOOR_MB} MB)"
+        if reason:
+            print(f"  ! {reason} - przerywam, zanim padnie cały runner", flush=True)
+            try:
+                os.killpg(process.pid, 9)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise RuntimeError(f"{reason}: {' '.join(command)}")
+    if lowest_memory is not None:
+        print(f"  · najmniej wolnej pamięci (RAM+swap): {lowest_memory} MB", flush=True)
+    if returncode != 0:
+        raise RuntimeError(f"polecenie zakończone kodem {returncode}: {' '.join(command)}")
 
 
 def _git(args: List[str], cwd: Optional[Path] = None) -> str:
@@ -165,6 +212,10 @@ def _build_fieldcraft(source: Path, target: Path) -> None:
         # (SIGTERM/exit 143, "lost the runner" z 2026-12-07). Autor robi to samo
         # w swoim .github/workflows/pages.yml.
         "CARGO_PROFILE_RELEASE_DEBUG": "false",
+        # Od 0.11.0 FieldCraft kompiluje craty solidcore-* z SolidCrafta; jeden rustc
+        # zajmuje przy nich ~5,5 GB. Przy 4 zadaniach naraz (runner GitHuba) to >16 GB
+        # i runner ginie. Dwa zadania mieszczą się (~11 GB), kosztem dłuższej kompilacji.
+        "CARGO_BUILD_JOBS": os.environ.get("FIELDCRAFT_BUILD_JOBS", "2"),
     }
     # wasm-opt -Oz na module ~300 MB to szczyt pamięci tego builda: standardowy
     # runner GitHuba (16 GB) ginie w całości ~45 min po kompilacji (SIGTERM,

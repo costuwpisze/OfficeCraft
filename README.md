@@ -93,6 +93,13 @@ ginie w całości ~45 min po kompilacji (SIGTERM, exit 143, brak śladu w logu),
 buduje to na maszynie 16 vCPU. U nas `wasm-opt` jest wyłączony - wasm jest ~80 MB większy,
 ale build mieści się w pamięci i trwa minuty, nie dziesiątki minut.
 
+Od wersji 0.11.0 FieldCraft kompiluje craty `solidcore-*` z SolidCrafta, przy których jeden
+`rustc` zajmuje ~5,5 GB. Dlatego przepis kompiluje w 2 zadaniach naraz (`CARGO_BUILD_JOBS=2`,
+zmiana przez `FIELDCRAFT_BUILD_JOBS`). Dodatkowo `build_web.py` ma strażnika: gdy wolnej
+pamięci (RAM + swap) zostaje mniej niż 800 MB albo miejsca na dysku mniej niż 1,5 GB, przerywa
+build tej aplikacji. Wtedy zostaje ona przy poprzedniej wersji, a reszta narzędzi się wdraża
+(zamiast utraty całego runnera).
+
 ---
 
 ## 2. Jak to działa
