@@ -18,7 +18,7 @@
 # Aplikacje, które nie publikują gotowego ZIP-a, są kompilowane ze źródeł
 # przez scripts/build_web.py i hostowane lokalnie pod /apps/<id>/:
 #   build=sparrow-studio    JeroenGar/sparrow-studio (gałąź main, katalog web/)
-#   build=fieldcraft-web    tangency-labs/fieldcraft (gałąź main, apps/fieldcraft-web)
+#   build=fieldcraft-web    tangency-labs/fieldcraft - kopia oficjalnego buildu webowego autora (bez kompilacji)
 #
 # Opcjonalne ustawienia po "|" (nie trzeba używać):
 #   id=<identyfikator>        ścieżka w witrynie, domyślnie nazwa repo

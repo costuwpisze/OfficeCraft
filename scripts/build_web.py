@@ -19,8 +19,10 @@ Przepisy (wersje toolchainów odpowiadają workflow autora):
   sparrow-studio   JeroenGar/sparrow-studio, gałąź main, katalog web/
                    Node 24, stable + nightly-2026-08-30 (rust-src, wasm32),
                    wasm-pack 0.15.0; wynik: web/dist
-  fieldcraft-web   tangency-labs/fieldcraft, gałąź main, apps/fieldcraft-web
-                   Rust 1.99.1 + wasm32, Trunk 0.21.14; wynik: dist/web
+  fieldcraft-web   bez kompilacji: kopia aplikacji, którą autor wdraża na
+                   tangency-labs.github.io/fieldcraft/app/ (build 0.11.0+ nie
+                   mieści się w 16 GB runnera GitHuba). Zmiana wykrywana po
+                   odcisku index.html, wersja z Cargo.toml gałęzi main.
 """
 
 from __future__ import annotations
@@ -29,10 +31,14 @@ import argparse
 import json
 import os
 import re
+import hashlib
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -61,9 +67,13 @@ RECIPES: Dict[str, Dict[str, Any]] = {
         # więc nowe wydanie trafia tu automatycznie, bez przypinania tagu.
         "ref": "main",
         "kind": "branch",
-        "dist": "dist/web",
         "version_file": "Cargo.toml",
-        "page": "https://tangency-labs.github.io/fieldcraft/app/",
+        "page": "https://tangency-labs.github.io/fieldcraft/",
+        # Bez kompilacji: kopia aplikacji, którą autor buduje (16 vCPU, wasm-opt -Oz)
+        # i wdraża przy każdym wydaniu. Od 0.11.0 build nie mieści się w 16 GB
+        # darmowego runnera GitHuba. Pliki są pobierane i hostowane u nas.
+        "mirror": "https://tangency-labs.github.io/fieldcraft/app/",
+        "licenses": ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md"],
     },
 }
 
@@ -199,43 +209,137 @@ def _build_sparrow(source: Path, target: Path) -> None:
     _run(["npm", "run", "build"], cwd=web, env=environment)
 
 
-def _build_fieldcraft(source: Path, target: Path) -> None:
-    web = source / "apps" / "fieldcraft-web"
-    environment = {
-        **os.environ,
-        "CARGO_TARGET_DIR": str(target),
-        # Analityka jest opcjonalna; hub nie wysyła nic do PostHoga.
-        "FIELDCRAFT_POSTHOG_KEY": "",
-        # Bez DWARF w buildzie webowym. Profil release autora trzyma tabele linii
-        # (dla raportów awarii aplikacji desktopowej); wasm-bindgen i wasm-opt -Oz
-        # przeciągają je przez cały moduł i to wyczerpuje pamięć runnera
-        # (SIGTERM/exit 143, "lost the runner" z 2026-12-07). Autor robi to samo
-        # w swoim .github/workflows/pages.yml.
-        "CARGO_PROFILE_RELEASE_DEBUG": "false",
-        # Od 0.11.0 FieldCraft kompiluje craty solidcore-* z SolidCrafta; jeden rustc
-        # zajmuje przy nich ~5,5 GB. Przy 4 zadaniach naraz (runner GitHuba) to >16 GB
-        # i runner ginie. Dwa zadania mieszczą się (~11 GB), kosztem dłuższej kompilacji.
-        "CARGO_BUILD_JOBS": os.environ.get("FIELDCRAFT_BUILD_JOBS", "2"),
-    }
-    # wasm-opt -Oz na module ~300 MB to szczyt pamięci tego builda: standardowy
-    # runner GitHuba (16 GB) ginie w całości ~45 min po kompilacji (SIGTERM,
-    # exit 143, brak śladu w logu). Autor buduje to na maszynie 16 vCPU.
-    # Wyłączamy wasm-opt w Trunku - wynik jest ~80 MB większy, ale build mieści
-    # się w pamięci i kończy się w kilka minut zamiast kilkudziesięciu.
-    index = web / "index.html"
-    html = index.read_text(encoding="utf-8")
-    patched, count = re.subn(r'data-wasm-opt="[^"]*"', 'data-wasm-opt="0"', html)
-    if count:
-        index.write_text(patched, encoding="utf-8")
-    else:
-        print("  ! index.html bez data-wasm-opt - wasm-opt zostaje włączony", flush=True)
-    _run(["trunk", "build", "--release", "--public-url", "./"], cwd=web, env=environment)
-
-
 BUILDERS = {
     "sparrow-studio": _build_sparrow,
-    "fieldcraft-web": _build_fieldcraft,
 }
+
+
+# ---------------------------------------------------------------- kopie gotowych buildów
+
+USER_AGENT = "OfficeCraft-sync"
+
+
+def _fetch(url: str, attempts: int = 4) -> bytes:
+    last: Optional[Exception] = None
+    for attempt in range(attempts):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise
+            last = error
+        except Exception as error:  # noqa: BLE001
+            last = error
+        time.sleep(3 * (attempt + 1))
+    raise RuntimeError(f"nie udało się pobrać {url}: {last}")
+
+
+def _download(url: str, dest: Path, attempts: int = 4) -> int:
+    """Pobiera duży plik strumieniowo (wasm ~300 MB) i zwraca jego rozmiar."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    last: Optional[Exception] = None
+    for attempt in range(attempts):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as handle:
+                expected = response.headers.get("Content-Length")
+                shutil.copyfileobj(response, handle, length=1 << 20)
+            size = dest.stat().st_size
+            if expected and int(expected) != size:
+                raise RuntimeError(f"niepełny plik ({size} z {expected} B)")
+            return size
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise
+            last = error
+        except Exception as error:  # noqa: BLE001
+            last = error
+        time.sleep(3 * (attempt + 1))
+    raise RuntimeError(f"nie udało się pobrać {url}: {last}")
+
+
+def mirror_key(recipe: Dict[str, Any]) -> str:
+    """Odcisk wdrożonej strony autora: index.html zawiera nazwy plików z hashami
+    treści, więc zmienia się dokładnie wtedy, gdy autor wdroży nowy build."""
+    html = _fetch(recipe["mirror"])
+    return "web-" + hashlib.sha256(html).hexdigest()[:16]
+
+
+def _local_refs(text: str, base_path: str) -> List[str]:
+    """Ścieżki plików aplikacji wskazane w HTML/JS (względne albo pod base_path)."""
+    found: List[str] = []
+    for match in re.finditer(r"""(?:href|src)\s*=\s*["']([^"'#?]+)["']|["']((?:\./|/)[^"'\s#?]+\.(?:js|wasm|css|png|svg|ico|json|webmanifest))["']""", text):
+        ref = match.group(1) or match.group(2)
+        if ref.startswith(("http://", "https://", "//", "data:", "mailto:")):
+            continue
+        if ref.startswith("/"):
+            if not ref.startswith(base_path):
+                continue
+            ref = ref[len(base_path):]
+        ref = ref[2:] if ref.startswith("./") else ref
+        if ref and "." in ref.rsplit("/", 1)[-1] and ".." not in ref.split("/"):
+            found.append(ref)
+    return found
+
+
+def mirror_tool(recipe: Dict[str, Any], sha: str, work: Path) -> Path:
+    """Pobiera wdrożoną aplikację autora do ``work`` i zwraca ten katalog."""
+    base = recipe["mirror"]
+    base_path = urllib.parse.urlparse(base).path  # np. /fieldcraft/app/
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+
+    html = _fetch(base).decode("utf-8")
+    queue = _local_refs(html, base_path)
+    seen = set()
+    while queue:
+        ref = queue.pop(0)
+        if ref in seen:
+            continue
+        seen.add(ref)
+        dest = work / ref
+        try:
+            size = _download(base + ref, dest)
+        except urllib.error.HTTPError as error:
+            print(f"  ! {ref}: HTTP {error.code} - pomijam", flush=True)
+            continue
+        print(f"  · {ref} ({round(size / 1e6, 1)} MB)", flush=True)
+        if dest.suffix == ".js":
+            # Kod glue wasm-bindgen może dociągać snippets/ albo workery.
+            prefix = ref.rsplit("/", 1)[0] + "/" if "/" in ref else ""
+            for child in _local_refs(dest.read_text(encoding="utf-8", errors="replace"), base_path):
+                queue.append(child if child.startswith(prefix) or not prefix else prefix + child)
+
+    # Ścieżki bezwzględne autora (/fieldcraft/app/...) -> względne, żeby działało pod /apps/<id>/.
+    html = html.replace(f'"{base_path}', '"./').replace(f"'{base_path}", "'./")
+    (work / "index.html").write_text(html, encoding="utf-8")
+
+    wasm = list(work.rglob("*.wasm"))
+    if not wasm or wasm[0].read_bytes()[:4] != b"\0asm":
+        raise RuntimeError("w pobranej aplikacji nie ma poprawnego pliku .wasm")
+
+    for name in recipe.get("licenses") or []:
+        url = f"https://raw.githubusercontent.com/{recipe['repo']}/{sha}/{name}"
+        try:
+            (work / name).write_bytes(_fetch(url))
+        except Exception as error:  # noqa: BLE001
+            print(f"  ! licencja {name}: {error}", flush=True)
+    return work
+
+
+def remote_version(recipe: Dict[str, Any], sha: str, work: Path) -> str:
+    version_file = recipe.get("version_file")
+    if version_file:
+        try:
+            data = _fetch(f"https://raw.githubusercontent.com/{recipe['repo']}/{sha}/{version_file}")
+            (work / version_file).parent.mkdir(parents=True, exist_ok=True)
+            (work / version_file).write_bytes(data)
+        except Exception as error:  # noqa: BLE001
+            print(f"  ! wersja z {version_file}: {error}", flush=True)
+    return read_version(work, recipe, recipe["ref"])
 
 
 # ---------------------------------------------------------------- ikony
@@ -292,6 +396,9 @@ def plan_tool(tool: Dict[str, Any], previous: Dict[str, Any], force: bool) -> Di
     name, recipe = recipe_for(tool)
     sha = remote_sha(recipe["repo"], recipe["ref"], recipe["kind"])
     entry = previous.get(tool["id"]) or {}
+    # Kopia gotowego buildu idzie za wdrożoną stroną autora, nie za commitem:
+    # strona autora aktualizuje się kilkadziesiąt minut po pushu na main.
+    key = mirror_key(recipe) if recipe.get("mirror") else sha
     return {
         "id": tool["id"],
         "recipe": name,
@@ -299,7 +406,7 @@ def plan_tool(tool: Dict[str, Any], previous: Dict[str, Any], force: bool) -> Di
         "ref": recipe["ref"],
         "kind": recipe["kind"],
         "sha": sha,
-        "key": sha,
+        "key": key,
         "previous_key": entry.get("build_key"),
         "force": force,
     }
@@ -316,6 +423,7 @@ def make_entry(
     files: int,
     size: int,
     built_at: str,
+    key: Optional[str] = None,
 ) -> Dict[str, Any]:
     overrides = tool["overrides"]
     label = overrides.get("label") or recipe["repo"].split("/", 1)[1]
@@ -342,14 +450,15 @@ def make_entry(
         "build": recipe_name,
         "build_ref": ref,
         "build_sha": sha,
-        "build_key": sha,
+        "build_key": key or sha,
         "source": f"https://github.com/{recipe['repo']}/tree/{sha}",
         "pwa_icon": pwa_icon,
+        **({"mirror_of": recipe["mirror"]} if recipe.get("mirror") else {}),
     }
 
 
 def resources() -> str:
-    """Wolna pamięć i dysk - wasm-opt na module ~200 MB jest pamięciożerny."""
+    """Wolna pamięć i dysk (do logu kompilacji)."""
     total = available = 0
     try:
         for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
@@ -373,8 +482,11 @@ def build_tool(
     recipe: Dict[str, Any],
     sha: str,
     out_dir: Path,
+    key: Optional[str] = None,
 ) -> Dict[str, Any]:
     tool_id = tool["id"]
+    if recipe.get("mirror"):
+        return copy_tool(tool, recipe_name, recipe, sha, out_dir, key)
     source = SRC_ROOT / tool_id
     target = TARGET_ROOT / tool_id
     clone(recipe["repo"], recipe["ref"], source)
@@ -419,6 +531,40 @@ def build_tool(
     print(f"  ✓ {tool_id}: {files} plików, {round(size / 1e6, 1)} MB, wersja {version}", flush=True)
     return make_entry(
         tool, recipe_name, recipe, sha, version, icon, pwa_icon, files, size, built_at
+    )
+
+
+def copy_tool(
+    tool: Dict[str, Any],
+    recipe_name: str,
+    recipe: Dict[str, Any],
+    sha: str,
+    out_dir: Path,
+    key: Optional[str],
+) -> Dict[str, Any]:
+    """Kopia gotowej aplikacji autora zamiast kompilacji."""
+    tool_id = tool["id"]
+    print(f"  · kopiuję oficjalny build z {recipe['mirror']}", flush=True)
+    work = mirror_tool(recipe, sha, BUILD_ROOT / "mirror" / tool_id)
+    meta = BUILD_ROOT / "mirror" / f"{tool_id}-meta"
+    shutil.rmtree(meta, ignore_errors=True)
+    meta.mkdir(parents=True)
+    version = remote_version(recipe, sha, meta)
+    shutil.rmtree(meta, ignore_errors=True)
+
+    destination = out_dir / "apps" / tool_id
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(work), str(destination))
+
+    files = sum(1 for path in destination.rglob("*") if path.is_file())
+    size = sum(path.stat().st_size for path in destination.rglob("*") if path.is_file())
+    icon, pwa_icon = local_icon(tool, out_dir)
+    built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"  ✓ {tool_id}: {files} plików, {round(size / 1e6, 1)} MB, wersja {version}", flush=True)
+    return make_entry(
+        tool, recipe_name, recipe, sha, version, icon, pwa_icon, files, size, built_at, key
     )
 
 
@@ -521,13 +667,14 @@ def main() -> int:
 
         try:
             _, recipe = recipe_for(tool)
-            entry = build_tool(tool, plan["recipe"], recipe, plan["sha"], out_dir)
+            entry = build_tool(tool, plan["recipe"], recipe, plan["sha"], out_dir, plan["key"])
         except Exception as error:  # noqa: BLE001
             # Jedna nieudana aplikacja nie może blokować wdrożenia pozostałych:
             # wpis zostaje z poprzednim buildem, a błąd trafia do podsumowania.
             print(f"  ! budowa nieudana: {error}", flush=True)
             failures.append(tool_id)
             shutil.rmtree(SRC_ROOT / tool_id, ignore_errors=True)
+            shutil.rmtree(BUILD_ROOT / "mirror" / tool_id, ignore_errors=True)
             continue
         previous_tools[tool_id] = entry
         changed = True

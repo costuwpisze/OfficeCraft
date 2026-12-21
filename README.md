@@ -60,7 +60,7 @@ https://github.com/storytold/xyz | label=XYZ | page=https://… | icon=https://�
 | `icon` | własna ikona (URL albo `/assets/…` z katalogu `site/`); trafia też do manifestu PWA jako 512 px (URL jest skalowany z zachowaniem proporcji, plik lokalny powinien mieć 512 px) |
 | `asset` | wzorzec nazwy pliku; `{v}` = wersja, `{id}` = identyfikator |
 | `repo` | jawne `owner/repo`, gdy link nie jest adresem GitHuba |
-| `build` | przepis kompilacji WASM ze źródeł: `sparrow-studio` albo `fieldcraft-web` |
+| `build` | przepis z `scripts/build_web.py`: `sparrow-studio` (kompilacja ze źródeł) albo `fieldcraft-web` (kopia buildu autora) |
 
 ### Aplikacje budowane ze źródeł (`build=`)
 
@@ -78,27 +78,26 @@ gałąź/tag, katalog wyniku i toolchain:
 | Przepis | Źródło | Wynik | Toolchain |
 |---|---|---|---|
 | `sparrow-studio` | `JeroenGar/sparrow-studio`, gałąź `main` | `web/dist` | Node 24, Rust stable + `nightly-2026-08-30` (rust-src), wasm-pack 0.15.0 |
-| `fieldcraft-web` | `tangency-labs/fieldcraft`, gałąź `main` (tylko wydany kod) | `dist/web` | Rust 1.99.1, Trunk 0.21.14 |
+| `fieldcraft-web` | kopia `tangency-labs.github.io/fieldcraft/app/` (bez kompilacji) | pobrane pliki | brak |
 
 Skrypt zapamiętuje commit źródła (`build_key` w manifeście), więc codzienna synchronizacja
 kompiluje ponownie tylko wtedy, gdy źródło naprawdę się zmieniło. Nowy przepis dodaje się
 w `RECIPES` oraz w workflow (toolchain i cache).
 
-FieldCraft buduje `trunk build --release` z `CARGO_PROFILE_RELEASE_DEBUG=false` i z
-wyłączonym `wasm-opt` (`data-wasm-opt="0"` w `index.html` przed kompilacją). Profil release
-autora trzyma tabele linii (dla raportów awarii wersji desktopowej), a gotowy moduł Rusta ma
-wtedy 1,24 GB, z czego 941 MB to DWARF. Po ich wyłączeniu zostaje ~300 MB, ale sam
-`wasm-opt -Oz` nadal potrzebuje kilkunastu GB pamięci: standardowy runner GitHuba (16 GB)
-ginie w całości ~45 min po kompilacji (SIGTERM, exit 143, brak śladu w logu), dlatego autor
-buduje to na maszynie 16 vCPU. U nas `wasm-opt` jest wyłączony - wasm jest ~80 MB większy,
-ale build mieści się w pamięci i trwa minuty, nie dziesiątki minut.
+FieldCraft nie jest kompilowany. Od wersji 0.11.0 jego build webowy potrzebuje więcej niż
+16 GB pamięci darmowego runnera GitHuba (craty `solidcore-*` po ~5,5 GB na proces `rustc`,
+potem `wasm-opt -Oz` na module ~300 MB), a autor buduje go na maszynie 16 vCPU. Przepis
+pobiera więc aplikację, którą autor wdraża przy każdym wydaniu
+(`https://tangency-labs.github.io/fieldcraft/app/`): `index.html`, `.js`, `.wasm`, ikony, do
+tego licencje z repozytorium. Ścieżki `/fieldcraft/app/` są przepisywane na względne, a pliki
+hostowane u nas pod `/apps/fieldcraft/`, jak każda inna aplikacja (PWA, `/tool/`, admin).
+Zmiana jest wykrywana po odcisku `index.html` autora (`build_key` = `web-<sha256>`; nazwy plików
+mają hashe treści), a wersja pochodzi z `Cargo.toml` gałęzi `main`. To build autora, więc
+zawiera jego opcjonalną analitykę PostHog (włącza się dopiero po zgodzie użytkownika).
 
-Od wersji 0.11.0 FieldCraft kompiluje craty `solidcore-*` z SolidCrafta, przy których jeden
-`rustc` zajmuje ~5,5 GB. Dlatego przepis kompiluje w 2 zadaniach naraz (`CARGO_BUILD_JOBS=2`,
-zmiana przez `FIELDCRAFT_BUILD_JOBS`). Dodatkowo `build_web.py` ma strażnika: gdy wolnej
-pamięci (RAM + swap) zostaje mniej niż 800 MB albo miejsca na dysku mniej niż 1,5 GB, przerywa
-build tej aplikacji. Wtedy zostaje ona przy poprzedniej wersji, a reszta narzędzi się wdraża
-(zamiast utraty całego runnera).
+`build_web.py` ma strażnika pamięci i dysku: gdy wolnej pamięci (RAM + swap) zostaje mniej
+niż 800 MB albo miejsca mniej niż 1,5 GB, przerywa budowę tej aplikacji. Nieudana aplikacja
+zostaje przy poprzedniej wersji, a reszta narzędzi się wdraża.
 
 ---
 
@@ -170,7 +169,7 @@ nie z iframe podglądu).
    Przy pierwszym uruchomieniu kliknij w podpowiedzi **Configure Pages → GitHub Actions**.
 4. Wypchnij zmiany na `main` - workflow uruchomi się sam przy zmianie `site/`,
    `scripts/`, `tools.txt` lub samego workflow. Pierwszy przebieg pobierze buildy z ZIP-ów,
-   skompiluje Sparrow i FieldCraft (kilkanaście minut) i wgra kilkaset MB na Pages.
+   skompiluje Sparrow i skopiuje FieldCraft (kilkanaście minut) i wgra kilkaset MB na Pages.
    Kolejne korzystają z cache buildów i kompilują tylko zmienione źródła.
 
 Adres strony: `https://<twoj-nick>.github.io/<nazwa-repo>/` (przy repo `OfficeCraft`:
@@ -270,7 +269,7 @@ zanim cokolwiek uruchomisz.
 python3 scripts/sync_tools.py --out site-out --dry-run   # tylko sprawdzenie wersji
 python3 scripts/sync_tools.py --out site-out               # pobranie i rozpakowanie
 python3 scripts/build_web.py --out site-out --revs         # plan buildów ze źródeł (bez kompilacji)
-python3 scripts/build_web.py --out site-out --build        # kompilacja zmienionych aplikacji WASM
+python3 scripts/build_web.py --out site-out --build        # kompilacja Sparrow / kopia FieldCrafta, gdy się zmieniły
 python3 scripts/build_site.py --out site-out               # złożenie strony
 python3 -m http.server 8000 --directory site-out          # podgląd na http://localhost:8000
 ```
@@ -278,12 +277,12 @@ python3 -m http.server 8000 --directory site-out          # podgląd na http://l
 Wymagania: Python 3.9+ (tylko biblioteka standardowa). Do testów z pobieraniem wystarczy
 konto bez tokenu; limit API GitHuba to 60 zapytań na godzinę na adres IP.
 
-Do lokalnej kompilacji aplikacji z `build=` potrzebne są toolchainy z tabeli wyżej
-(Node 24 + npm, Rust stable/1.99.1/nightly-2026-08-30 z targetem `wasm32-unknown-unknown`,
-wasm-pack 0.15.0, Trunk 0.21.14). W GitHub Actions instaluje je workflow, a wynik
+Do lokalnej kompilacji Sparrowa potrzebne są toolchainy z tabeli wyżej (Node 24 + npm, Rust
+stable + nightly-2026-08-30 z targetem `wasm32-unknown-unknown`, wasm-pack 0.15.0); kopia
+FieldCrafta potrzebuje tylko Pythona. W GitHub Actions toolchainy instaluje workflow, a wynik
 (`.build/target`, `~/.cargo`) jest cache'owany między przebiegami. Klucz cache to stała
-`WASM_CACHE` z workflow (`rust-1.99.1-trunk-0.21.14`) - podbija się go tylko przy zmianie
-toolchainu, więc edycje skryptów nie kasują ciepłego targetu. `--revs` nie wymaga
+`WASM_CACHE` z workflow - podbija się go tylko przy zmianie toolchainu, więc edycje skryptów
+nie kasują ciepłego targetu. `--revs` nie wymaga
 żadnego toolchainu - sprawdza tylko `git ls-remote`.
 
 ---
@@ -292,10 +291,9 @@ toolchainu, więc edycje skryptów nie kasują ciepłego targetu. `--revs` nie w
 
 | | |
 |---|---|
-| Rozmiar strony | ~1,5 GB (12 narzędzi; FieldCraft ~280 MB, OpenCADStudio 232 MB). GitHub Pages deklaruje miękki limit 1 GB - dotychczasowe wdrożenia przechodzą |
-| Kompilacja ze źródeł | Sparrow i FieldCraft są budowane z kodu (Rust/WASM) w Actions; Sparrow trwa ~10 min, FieldCraft ~30–45 min przy pierwszym przebiegu, kolejne korzystają z cache Cargo |
-| Rozmiar FieldCrafta | bez `wasm-opt` wasm ma ~280 MB zamiast 199 MB (deploy i tak się mieści; appka działa identycznie) |
-| Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, FieldCraft ~280 MB, więc ~350 uruchomień FieldCrafta miesięcznie |
+| Rozmiar strony | ~1,6 GB (12 narzędzi; FieldCraft ~311 MB, OpenCADStudio 232 MB). GitHub Pages deklaruje miękki limit 1 GB - dotychczasowe wdrożenia przechodzą |
+| Kompilacja ze źródeł | Sparrow jest budowany z kodu (Rust/WASM) w Actions, ~10 min; FieldCraft jest kopiowany z wdrożenia autora (~1 min) |
+| Pasmo | miękki limit GitHuba: **100 GB miesięcznie**. Jedno uruchomienie SolidCraft to ~51 MB, FieldCraft ~311 MB, więc ~320 uruchomień FieldCrafta miesięcznie |
 | Typ MIME `.wasm` | GitHub Pages podaje `application/wasm`; gdyby podał inny, aplikacja i tak ruszy (wolniej, bez streamingu) - kod glue ma na to fallback |
 | Cron Actions | uruchamia się z opóźnieniem do ~1 h; **wyłącza się po 60 dniach bez aktywności repozytorium** - dlatego jest `/admin/` |
 | Cache buildów | `site-out/apps` (~120 MB) jest odtwarzany między przebiegami, więc codzienna synchronizacja pobiera tylko nowe wersje |

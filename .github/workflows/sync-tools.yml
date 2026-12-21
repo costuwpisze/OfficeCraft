@@ -31,40 +31,22 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Klucz cache kompilacji WASM. Podbij (np. rust-1.100-trunk-0.22), gdy zmieni
-  # się toolchain - wtedy cache startuje od zera. Edycje skryptów go nie ruszają.
-  WASM_CACHE: rust-1.99.1-trunk-0.21.14
+  # Klucz cache kompilacji WASM (Sparrow). Podbij, gdy zmieni się toolchain -
+  # wtedy cache startuje od zera. Edycje skryptów go nie ruszają.
+  WASM_CACHE: sparrow-nightly-2026-08-30-wasm-pack-0.15.0
 
 jobs:
   sync:
     # Tylko w oryginale. CostuAI/OfficeCraft to kopia zapasowa - bez synchronizacji i deployu.
     if: github.repository == 'costuwpisze/OfficeCraft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 120
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Pobierz kod
         uses: actions/checkout@v5
-
-      - name: Zwolnij miejsce (opcjonalnie swap)
-        continue-on-error: true
-        run: |
-          set -x
-          # wasm-opt -Oz na module ~300 MB potrzebuje kilku GB pamięci; swap jest
-          # tylko ubezpieczeniem - gdy runner na niego nie pozwala, build i tak idzie.
-          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android || true
-          if swapon --show | grep -q .; then
-            echo "swap już włączony"; swapon --show
-          else
-            sudo fallocate -l 6G /swapfile-wasm || sudo dd if=/dev/zero of=/swapfile-wasm bs=1M count=6144 status=none || true
-            sudo chmod 600 /swapfile-wasm || true
-            sudo mkswap /swapfile-wasm >/dev/null || true
-            sudo swapon /swapfile-wasm || echo "::warning::swap niedostępny na tym runnerze"
-          fi
-          free -h || true
-          df -h / || true
 
       - name: Ustaw Pythona
         uses: actions/setup-python@v6
@@ -82,22 +64,10 @@ jobs:
       - name: Zainstaluj toolchainy WASM
         run: |
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
-          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
           rustup toolchain install nightly-2026-08-30 --profile minimal --component rust-src --target wasm32-unknown-unknown
 
-      - name: Zainstaluj wasm-pack i Trunk
-        env:
-          TRUNK_VERSION: v0.21.14
-          TRUNK_SHA256: f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
-        run: |
-          npm install --global wasm-pack@0.15.0
-          mkdir -p "$HOME/.local/bin"
-          curl -sSL -o "$RUNNER_TEMP/trunk.tar.gz" \
-            "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
-          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/trunk" --version
+      - name: Zainstaluj wasm-pack
+        run: npm install --global wasm-pack@0.15.0
 
       - name: Przygotuj katalog buildów
         run: mkdir -p site-out/apps
@@ -116,11 +86,10 @@ jobs:
             .build/target
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cache/trunk
             ~/.npm
-          key: wasm-${{ runner.os }}-${{ env.WASM_CACHE }}
+          key: sparrow-${{ runner.os }}-${{ env.WASM_CACHE }}
           restore-keys: |
-            wasm-${{ runner.os }}-
+            sparrow-${{ runner.os }}-
 
       - name: Sprawdź GitHub i pobierz nowe wersje
         env:
@@ -131,21 +100,11 @@ jobs:
           echo "--- manifest ---"
           cat site-out/manifest.json
 
-      - name: Zbuduj aplikacje WASM ze źródeł
-        timeout-minutes: 240
+      - name: Zbuduj Sparrow ze źródeł, skopiuj build FieldCrafta
+        timeout-minutes: 60
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Podgląd pamięci/dysku co 30 s: jeśli runner zginie w trakcie
-          # kompilacji, w logu zostaje ślad, czego zabrakło.
-          monitor() {
-            while true; do
-              echo "[mon] $(date -u +%H:%M:%S) $(free -m | awk '/^Mem:/{printf "RAM %s/%s MB", $3, $2}') $(free -m | awk '/^Swap:/{printf " swap %s/%s MB", $3, $2}') $(df -m / | awk 'NR==2{printf " dysk %s MB wolne", $4}')"
-              sleep 30
-            done
-          }
-          monitor & MON=$!
-          trap 'kill "$MON" 2>/dev/null' EXIT
           python3 scripts/build_web.py --out site-out --config tools.txt --build ${{ inputs.force && '--force' || '' }}
           echo "--- manifest ---"
           cat site-out/manifest.json

@@ -66,10 +66,12 @@
     var rows = ids.map(function (id) {
       var t = tools[id];
       var name = escapeHtml(t.label || id);
-      if (t.build) {
+      if (t.mirror) {
+        name += ' <span class="pill pill--ok" title="kopia buildu, który autor wdraża na swojej stronie; hostowana tutaj">kopia</span>';
+      } else if (t.build) {
         name += ' <span class="pill pill--ok" title="kompilowane ze źródeł przez build_web.py">źródła</span>';
       }
-      var latest = t.build
+      var latest = t.build && !t.mirror
         ? '<span class="pill pill--ok">zbudowane ze źródeł</span>'
         : '<span class="status-cell" data-repo="' + escapeHtml(t.repo) + '">sprawdzam…</span>';
       return (
@@ -112,6 +114,7 @@
               repo: entry.repo,
               page: entry.page,
               build: entry.build,
+              mirror: entry.mirror_of,
               bytes: entry.bytes
             };
           });
